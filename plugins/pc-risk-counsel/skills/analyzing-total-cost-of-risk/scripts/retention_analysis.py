@@ -149,7 +149,7 @@ def load(path):
     # filters, so a superseded valuation or an excluded line never blocks an otherwise valid replay.
     df["_bad"] = ""
     df["_has_recoveries_col"] = "recoveries" in df.columns
-    for c in SPLIT + ["recoveries", "carrier_incurred"]:
+    for c in SPLIT + ["recoveries", "deductible_recoveries", "carrier_incurred"]:
         if c not in df.columns:
             df[c] = float("nan")
             continue
@@ -171,21 +171,26 @@ def load(path):
     df = df.sort_values(["valuation_date", "_order"], ascending=[True, False], na_position="first", kind="stable")
     no_id = df["claim_number"].str.strip().eq("") | df["carrier"].str.strip().eq("")
     keyed = df[~no_id]
+    # line is part of the key, as in summarize_loss_runs.py: one accident can carry the same claim
+    # number on two lines (AL and APD), and those rows are separate claims.
+    K = ["carrier", "claim_number", "line"]
+    n_lines = keyed.groupby(["carrier", "claim_number"])["line"].transform("nunique")
+    multi_line = set(zip(*[keyed.loc[n_lines > 1, c] for c in K]))
     undated_dups = keyed[keyed["valuation_date"].isna()
-                         & keyed.duplicated(subset=["carrier", "claim_number"], keep=False)]
-    ambiguous = set(undated_dups.groupby(["carrier", "claim_number"]).size().index
-                    .difference(keyed[keyed["valuation_date"].notna()].set_index(["carrier", "claim_number"]).index))
+                         & keyed.duplicated(subset=K, keep=False)]
+    ambiguous = set(undated_dups.groupby(K).size().index
+                    .difference(keyed[keyed["valuation_date"].notna()].set_index(K).index))
     dated = keyed[keyed["valuation_date"].notna()]
-    latest = dated[dated["valuation_date"] == dated.groupby(["carrier", "claim_number"])["valuation_date"].transform("max")]
-    tied = set(zip(*[latest.loc[latest.duplicated(subset=["carrier", "claim_number"], keep=False), c]
-                     for c in ("carrier", "claim_number")]))
+    latest = dated[dated["valuation_date"] == dated.groupby(K)["valuation_date"].transform("max")]
+    tied = set(zip(*[latest.loc[latest.duplicated(subset=K, keep=False), c] for c in K]))
     df = pd.concat([df[no_id].assign(_no_id=True),
-                    keyed.drop_duplicates(subset=["carrier", "claim_number"], keep="last").assign(_no_id=False)])
-    keys = list(zip(df["carrier"], df["claim_number"]))
+                    keyed.drop_duplicates(subset=K, keep="last").assign(_no_id=False)])
+    keys = list(zip(df["carrier"], df["claim_number"], df["line"]))
     df["_ambiguous"] = [k in ambiguous for k in keys]
     df["_tied"] = [k in tied for k in keys]
+    df["_multi_line"] = [(k in multi_line) and not n for k, n in zip(keys, df["_no_id"])]
     # a dated row won over an undated duplicate: keep a marker, the undated row may be the newer report
-    dropped_undated = set(undated_dups[["carrier", "claim_number"]].itertuples(index=False, name=None)) - ambiguous
+    dropped_undated = set(undated_dups[K].itertuples(index=False, name=None)) - ambiguous
     df["_undated_dropped"] = [k in dropped_undated for k in keys]
     return df
 
@@ -202,6 +207,10 @@ def amounts(df, basis, notes):
     if dropped:
         notes.append(f"{len(dropped)} claim(s) also have a row with no readable valuation date ({', '.join(dropped)}). "
                      "Used the dated row. If the undated row is the newer report, these amounts are understated.")
+    multi = sorted(set(df.loc[df["_multi_line"], "claim_number"]))
+    if multi:
+        notes.append(f"{len(multi)} claim number(s) appear on more than one line ({', '.join(multi)}). Each line's "
+                     "row is replayed as its own claim, with its own retention. Confirm they are separate features.")
     tied = sorted(set(df.loc[df["_tied"], "claim_number"]))
     if tied:
         notes.append(f"{len(tied)} claim(s) have two rows with the same latest valuation date "
@@ -222,12 +231,21 @@ def amounts(df, basis, notes):
     if partial.any():
         notes.append(f"{int(partial.sum())} claim(s) had an incomplete paid/outstanding split. Used carrier "
                      "incurred where given; otherwise known amounts only (may understate).")
-    rec = df["recoveries"].fillna(0)
+    rec = df["recoveries"].fillna(0)  # subrogation and salvage only (schema.md)
+    # Deductible reimbursements are never netted: the replay asks what the client would retain,
+    # so it must start from ground-up amounts, not amounts already net of today's deductible.
+    ded = df["deductible_recoveries"].fillna(0)
     if basis == "loss_only":
         amt = df["paid_loss"].fillna(0) + df["outstanding_loss"].fillna(0) - rec
     else:
         amt = df[SPLIT].fillna(0).sum(axis=1) - rec
-    n_fallback = int((~has_split & df["carrier_incurred"].notna()).sum())
+    fallback = ~has_split & df["carrier_incurred"].notna()
+    n_fallback = int(fallback.sum())
+    ded_fallback = fallback & (ded > 0)
+    if ded_fallback.any():
+        notes.append(f"{int(ded_fallback.sum())} claim(s) use a carrier incurred total and show a deductible "
+                     f"reimbursement ({', '.join(df.loc[ded_fallback, 'claim_number'])}). If that total is net of "
+                     "the deductible, these claims are understated by it. Confirm with the carrier.")
     if n_fallback:
         notes.append(f"{n_fallback} claim(s) had only a carrier incurred total. Used it as the claim amount"
                      + (" (includes expense, overstates loss-only basis)." if basis == "loss_only" else "."))
@@ -238,9 +256,10 @@ def amounts(df, basis, notes):
                      "so every scenario's retained losses are understated until they are filled in.")
     # Same tolerance as summarize_loss_runs.py: name claims whose split disagrees with the carrier total.
     total_split = df[SPLIT].fillna(0).sum(axis=1) - rec
-    mismatch = complete & df["carrier_incurred"].notna() & (
-        (total_split - df["carrier_incurred"]).abs()
-        > (0.005 * df["carrier_incurred"].abs()).clip(lower=1.0))
+    tol = (0.005 * df["carrier_incurred"].abs()).clip(lower=1.0)
+    net_of_ded = (ded > 0) & ((total_split - ded - df["carrier_incurred"]).abs() <= tol)  # carrier total net of deductible
+    mismatch = complete & df["carrier_incurred"].notna() & ~net_of_ded & (
+        (total_split - df["carrier_incurred"]).abs() > tol)
     if mismatch.any():
         notes.append(f"{int(mismatch.sum())} claim(s) have a paid/outstanding split that disagrees with the "
                      f"carrier incurred total ({', '.join(df.loc[mismatch, 'claim_number'])}). The split was "

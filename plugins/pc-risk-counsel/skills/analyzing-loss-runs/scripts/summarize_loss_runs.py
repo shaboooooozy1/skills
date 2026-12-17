@@ -22,13 +22,13 @@ from openpyxl.styles import Font
 
 REQUIRED = ["carrier", "policy_year", "line", "claim_number", "loss_date", "status", "valuation_date"]
 SPLIT = ["paid_loss", "paid_expense", "outstanding_loss", "outstanding_expense"]
-MONEY = SPLIT + ["recoveries", "carrier_incurred"]
+MONEY = SPLIT + ["recoveries", "deductible_recoveries", "carrier_incurred"]
 STATUSES = {"open", "closed", "reopened"}
 LINE_CODES = {"WC", "GL", "AL", "APD", "PROP", "UMB", "PL", "EPL", "DO", "CYB", "CARGO", "IM", "OTHER"}  # schema.md
 SAFE_EXPORT = ["carrier", "policy_number", "policy_year", "policy_effective", "line", "claim_number",
                "loss_date", "status", "claim_type", "cause", "paid_loss", "paid_expense",
-               "outstanding_loss", "outstanding_expense", "recoveries", "carrier_incurred",
-               "paid", "outstanding", "incurred", "incurred_source", "valuation_date"]
+               "outstanding_loss", "outstanding_expense", "recoveries", "deductible_recoveries",
+               "carrier_incurred", "paid", "outstanding", "incurred", "incurred_source", "valuation_date"]
 MISMATCH_TOL_ABS = 1.0      # dollars
 MISMATCH_TOL_PCT = 0.005    # 0.5%
 
@@ -159,11 +159,23 @@ def flag(flags, row, kind, detail):
 
 
 def dedupe(df, flags):
-    """Keep the latest valuation per (carrier, claim_number). Flag true duplicates."""
+    """Keep the latest valuation per (carrier, claim_number, line). Flag true duplicates.
+
+    line is part of the key: one accident can carry the same claim number on two lines (an auto
+    crash with AL and APD features). Those rows are separate claims, and keying on the claim number
+    alone would drop one of them. Such claim numbers are flagged so the split can be confirmed."""
     df = df.sort_values("valuation_date", kind="stable")  # stable: ties keep file order, first row wins
     no_id = df["claim_number"].str.strip().eq("") | df["carrier"].str.strip().eq("")
     keep = list(df.index[no_id])  # rows without a full key are kept as-is and flagged later
-    for _, g in df[~no_id].groupby(["carrier", "claim_number"], sort=False):
+    keyed = df[~no_id]
+    lines_per_claim = keyed.groupby(["carrier", "claim_number"])["line"].agg(lambda x: sorted(set(x)))
+    for (carrier, number), lines in lines_per_claim.items():
+        if len(lines) > 1:
+            r = keyed[(keyed["carrier"] == carrier) & (keyed["claim_number"] == number)].iloc[0]
+            flag(flags, r, "multi_line_claim",
+                 f"Claim number appears on lines {', '.join(l or '(blank)' for l in lines)}. Each line is kept "
+                 "as its own claim. Confirm these are separate features, not a coding error.")
+    for _, g in keyed.groupby(["carrier", "claim_number", "line"], sort=False):
         if len(g) == 1:
             keep.append(g.index[0])
             continue
@@ -204,7 +216,10 @@ def compute_amounts(df, flags):
     complete = df["paid_loss"].notna() & df["outstanding_loss"].notna()
     partial = any_split & ~complete
     has_split = complete | (partial & df["carrier_incurred"].isna())
-    rec = df["recoveries"].fillna(0)
+    rec = df["recoveries"].fillna(0)  # subrogation and salvage only (schema.md)
+    # Deductible reimbursements from the insured stay out of incurred: the totals and the retention
+    # replay must be ground-up, or a client on a deductible looks cheaper to retain than it is.
+    ded = df["deductible_recoveries"].fillna(0)
     df["paid"] = df["paid_loss"].fillna(0) + df["paid_expense"].fillna(0)
     df["outstanding"] = df["outstanding_loss"].fillna(0) + df["outstanding_expense"].fillna(0)
     computed = df["paid"] + df["outstanding"] - rec
@@ -232,11 +247,17 @@ def compute_amounts(df, flags):
                 flag(flags, r, "incomplete_split",
                      "Paid or outstanding loss is blank. Used carrier incurred instead of a partial total.")
         if complete[i] and pd.notna(r["carrier_incurred"]):
+            tol = max(MISMATCH_TOL_ABS, MISMATCH_TOL_PCT * abs(r["carrier_incurred"]))
             diff = abs(computed[i] - r["carrier_incurred"])
-            if diff > max(MISMATCH_TOL_ABS, MISMATCH_TOL_PCT * abs(r["carrier_incurred"])):
+            net_of_ded = ded[i] > 0 and abs(computed[i] - ded[i] - r["carrier_incurred"]) <= tol
+            if diff > tol and not net_of_ded:  # a carrier total net of the deductible is not a mismatch
                 flag(flags, r, "incurred_mismatch",
                      f"paid + outstanding - recoveries = {computed[i]:,.0f} but carrier incurred = "
                      f"{r['carrier_incurred']:,.0f}. Computed value used.")
+        if not has_split[i] and pd.notna(r["carrier_incurred"]) and ded[i] > 0:
+            flag(flags, r, "deductible_in_carrier_total",
+                 f"Only a carrier incurred total is given and {ded[i]:,.0f} of deductible was reimbursed. If the "
+                 "carrier total is net of it, ground-up incurred is understated by that amount. Confirm with the carrier.")
         if pd.notna(df.at[i, "incurred"]) and df.at[i, "incurred"] < 0:
             flag(flags, r, "net_negative_incurred",
                  f"Recoveries exceed paid + outstanding (net {df.at[i, 'incurred']:,.0f}). Counted as 0 here and in "

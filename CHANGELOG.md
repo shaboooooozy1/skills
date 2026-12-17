@@ -45,6 +45,7 @@
 - Security: the `skill-zips` install artifact is uploaded only from pushes to `main`, never from pull request runs.
 - Security: skills may not contain symlinks (validator and packager both fail), the packager archives only regular files inside the skill folder, and CI checkout no longer persists the job token. Published ZIPs are built in a separate job that installs nothing from PyPI and runs the standard-library packager in isolated mode; the workflow is read-only.
 - README: upstream install section now adds this repository's marketplace.
+- Claim keys and deductibles: a claim number on two lines (an auto crash with AL and APD features) is kept as one claim per line in both scripts and flagged, instead of losing one row; deductible reimbursements go in a new `deductible_recoveries` column and are never netted, so the retention replay stays ground-up; a carrier total net of the deductible is not a mismatch, and claims relying on one are flagged.
 
 ### Added
 - `pc-risk-counsel` plugin 1.0.0

@@ -883,6 +883,45 @@ with tempfile.TemporaryDirectory() as tmp:
     vals = [c.value for row in claims_ws.iter_rows(min_row=2) for c in row]
     check('=HYPERLINK("http://x.test","ok")' in vals, "claim number text not preserved exactly")
 
+    # Claude Code Review on 3922476.
+    # One accident with AL and APD features under one claim number: both rows are kept.
+    (tp / "ml.csv").write_text(
+        "carrier,policy_year,line,claim_number,loss_date,status,paid_loss,outstanding_loss,valuation_date\n"
+        "T,2024,APD,C1,2024-06-01,closed,8000,0,2026-09-30\n"
+        "T,2024,AL,C1,2024-06-01,open,30000,20000,2026-09-30\n")
+    run([RET, "ml.csv", "--retentions", "100000", "--lines", "AL", "--years", "2024-2024",
+         "--immature-years", "none", "--out", "ml_ret"], tmp)
+    mlr = json.loads((tp / "ml_ret.json").read_text())
+    check(round(mlr["summary"][0]["total_retained"]) == 50000,
+          f"AL feature dropped when the claim number is also on APD: {mlr['summary'][0]['total_retained']}")
+    check("more than one line" in " ".join(mlr["notes"]), f"multi-line claim not noted: {mlr['notes']}")
+    run([LR, "ml.csv", "--as-of", "2026-10-24", "--out", "ml_lr"], tmp)
+    ml_flags = (tp / "ml_lr.json").read_text()
+    check("multi_line_claim" in ml_flags and "duplicate_claim" not in ml_flags,
+          "loss summary merged or failed to flag a claim number on two lines")
+    check(json.loads((tp / "ml_lr.json").read_text())["totals"]["claims"] == 2,
+          "loss summary dropped one line of a multi-line claim")
+    # Deductible reimbursements stay out of the replay: an 80,000 claim on a 25,000 deductible is
+    # replayed at 80,000, and a carrier total net of the deductible is not a mismatch.
+    (tp / "ded.csv").write_text(
+        "carrier,policy_year,line,claim_number,loss_date,status,paid_loss,outstanding_loss,"
+        "recoveries,deductible_recoveries,carrier_incurred,valuation_date\n"
+        "T,2024,AL,D1,2024-06-01,closed,80000,0,,25000,55000,2026-09-30\n"
+        "T,2024,AL,D2,2024-07-01,closed,,,,10000,40000,2026-09-30\n")
+    run([RET, "ded.csv", "--retentions", "100000", "--years", "2024-2024", "--immature-years", "none",
+         "--out", "ded_ret"], tmp)
+    dr = json.loads((tp / "ded_ret.json").read_text())
+    check(round(dr["summary"][0]["total_retained"]) == 80000 + 40000,
+          f"deductible reimbursement netted out of the replay: {dr['summary'][0]['total_retained']}")
+    dn = " ".join(dr["notes"])
+    check("disagrees with the carrier" not in dn, "carrier total net of deductible reported as a mismatch")
+    check("deductible reimbursement (D2)" in dn, f"carrier-total claim with a deductible not noted: {dn}")
+    run([LR, "ded.csv", "--as-of", "2026-10-24", "--out", "ded_lr"], tmp)
+    dl = (tp / "ded_lr.json").read_text()
+    check("incurred_mismatch" not in dl and "deductible_in_carrier_total" in dl,
+          "loss summary mishandled deductible reimbursements")
+    check(round(json.loads(dl)["totals"]["incurred"]) == 120000, "loss summary netted the deductible")
+
     (tp / "neg.csv").write_text("Item,Change\nA,500\nB,-300\nC,200\n")
     run([CHART, "neg.csv", "--title", "Credits shown", "--out", "neg"], tmp)
     check((tp / "neg.png").exists(), "negative-value chart failed")
