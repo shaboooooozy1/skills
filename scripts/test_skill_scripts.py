@@ -363,6 +363,9 @@ with tempfile.TemporaryDirectory() as tmp:
     check(fails([RET, "f8r.csv", "--retentions", "$25,000"], "$ sign"), "dollar sign accepted")
     check(fails([RET, "f8r.csv", "--retentions", "25,000"], "thousands separators"), "split thousands accepted")
     check(fails([RET, "f8r.csv", "--retentions", "25,500"], "thousands separators"), "25,500 split into two options")
+    for mixed in ("25000,50,000", "25,000,50000"):
+        check(fails([RET, "f8r.csv", "--retentions", mixed], "thousands separators"),
+              f"{mixed} split a thousands-formatted option into two")
     run([RET, "f8r.csv", "--retentions", "25,500;50,000", "--out", "semi"], tmp)
     semi = [s["retention"] for s in json.loads((tp / "semi.json").read_text())["summary"]]
     check(semi == [25500, 50000], f"semicolon-separated options misparsed: {semi}")

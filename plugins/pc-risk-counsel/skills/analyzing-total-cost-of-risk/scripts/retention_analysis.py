@@ -106,8 +106,8 @@ def money_list(s, name):
     """Options are separated by commas, or by semicolons when the numbers use thousands separators.
 
     '25000,50000' -> [25000, 50000]; '25,000;50,000' -> [25000, 50000].
-    A comma list that also reads as one thousands-formatted number (e.g. '25,500') is ambiguous
-    and rejected.
+    A comma list where any part could be a thousands group (e.g. '25,500' or '25000,50,000') is
+    ambiguous and rejected.
     """
     s = s.strip()
     if "$" in s:
@@ -119,8 +119,11 @@ def money_list(s, name):
                 sys.exit(f"--{name}: '{x}' has misplaced thousands separators. Use 25,000 or 25000.")
         parts = [x.replace(",", "") for x in parts]
     else:
-        if re.fullmatch(r"\d{1,3}(,\d{3})+(\.\d+)?", s):  # 25,500 or 25,000.50: one number or two?
-            sys.exit(f"--{name} '{s}' could be one number with thousands separators or several options. "
+        raw = s.split(",")
+        # 1-3 digits followed by exactly 3 digits reads as a thousands group: 25,500 or 25,000.50, and
+        # also inside a longer list (25000,50,000 would otherwise become 25000, 50 and 0).
+        if any(re.fullmatch(r"\d{1,3}", x) and re.fullmatch(r"\d{3}(\.\d+)?", y) for x, y in zip(raw, raw[1:])):
+            sys.exit(f"--{name} '{s}' could hold a number with thousands separators or several options. "
                      "Write plain numbers (25500 or 25,500 as 25500) and separate options with commas, "
                      "or use semicolons: 25,500;50,000")
         parts = [x.strip() for x in s.split(",") if x.strip()]
