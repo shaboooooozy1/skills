@@ -175,6 +175,15 @@ def load(path):
     # line is part of the key, as in summarize_loss_runs.py: one accident can carry the same claim
     # number on two lines (AL and APD), and those rows are separate claims.
     K = ["carrier", "claim_number", "line"]
+    # Separate features share a report. A row on a line the claim's latest report no longer lists is an
+    # older coding of the same claim (GL in 2025, AL in 2026): drop it, as summarize_loss_runs.py does.
+    claim_latest = keyed.groupby(["carrier", "claim_number"])["valuation_date"].transform("max")
+    at_latest = keyed[keyed["valuation_date"].notna() & (keyed["valuation_date"] == claim_latest)]
+    current = set(zip(*[at_latest[c] for c in K]))
+    stale = claim_latest.notna() & ~pd.Series([k in current for k in zip(*[keyed[c] for c in K])],
+                                              index=keyed.index, dtype=bool)
+    line_changed = set(zip(keyed.loc[stale, "carrier"], keyed.loc[stale, "claim_number"]))
+    keyed = keyed[~stale]
     n_lines = keyed.groupby(["carrier", "claim_number"])["line"].transform("nunique")
     multi_line = set(zip(*[keyed.loc[n_lines > 1, c] for c in K]))
     undated_dups = keyed[keyed["valuation_date"].isna()
@@ -190,6 +199,7 @@ def load(path):
     df["_ambiguous"] = [k in ambiguous for k in keys]
     df["_tied"] = [k in tied for k in keys]
     df["_multi_line"] = [(k in multi_line) and not n for k, n in zip(keys, df["_no_id"])]
+    df["_line_changed"] = [(k[:2] in line_changed) and not n for k, n in zip(keys, df["_no_id"])]
     # a dated row won over an undated duplicate: keep a marker, the undated row may be the newer report
     dropped_undated = set(undated_dups[K].itertuples(index=False, name=None)) - ambiguous
     df["_undated_dropped"] = [k in dropped_undated for k in keys]
@@ -212,6 +222,10 @@ def amounts(df, basis, notes):
     if multi:
         notes.append(f"{len(multi)} claim number(s) appear on more than one line ({', '.join(multi)}). Each line's "
                      "row is replayed as its own claim, with its own retention. Confirm they are separate features.")
+    changed = sorted(set(df.loc[df["_line_changed"], "claim_number"]))
+    if changed:
+        notes.append(f"{len(changed)} claim(s) are on a different line in an older report ({', '.join(changed)}). "
+                     "Used the latest report's line and dropped the older rows. Confirm the line change with the carrier.")
     tied = sorted(set(df.loc[df["_tied"], "claim_number"]))
     if tied:
         notes.append(f"{len(tied)} claim(s) have two rows with the same latest valuation date "

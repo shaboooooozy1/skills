@@ -20,7 +20,7 @@ The reader is the producer, then the client's CFO or an underwriter. They want t
 ## Language
 
 - "Incurred" = paid plus case reserves less recoveries, as valued. Never call it "ultimate."
-- "Loss ratio" = incurred divided by earned premium. Say "written" if the user supplied written premium.
+- "Loss ratio" = incurred net of deductible reimbursements (the carrier's share) divided by earned premium. On a deductible program, say so: the incurred total is ground-up, the ratio is not. Say "written" if the user supplied written premium.
 - Frequency = claim count. Severity = average incurred per claim.
 - Do not say a reserve is too high or too low. Say "the reserve should be reviewed with the carrier."
 - Do not compare to industry averages unless the user supplies the benchmark and its source.

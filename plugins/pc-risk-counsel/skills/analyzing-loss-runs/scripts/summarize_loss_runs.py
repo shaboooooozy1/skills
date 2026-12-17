@@ -28,7 +28,8 @@ LINE_CODES = {"WC", "GL", "AL", "APD", "PROP", "UMB", "PL", "EPL", "DO", "CYB", 
 SAFE_EXPORT = ["carrier", "policy_number", "policy_year", "policy_effective", "line", "claim_number",
                "loss_date", "status", "claim_type", "cause", "paid_loss", "paid_expense",
                "outstanding_loss", "outstanding_expense", "recoveries", "deductible_recoveries",
-               "carrier_incurred", "paid", "outstanding", "incurred", "incurred_source", "valuation_date"]
+               "carrier_incurred", "paid", "outstanding", "incurred", "incurred_net_of_deductible",
+               "incurred_source", "valuation_date"]
 MISMATCH_TOL_ABS = 1.0      # dollars
 MISMATCH_TOL_PCT = 0.005    # 0.5%
 
@@ -163,11 +164,28 @@ def dedupe(df, flags):
 
     line is part of the key: one accident can carry the same claim number on two lines (an auto
     crash with AL and APD features). Those rows are separate claims, and keying on the claim number
-    alone would drop one of them. Such claim numbers are flagged so the split can be confirmed."""
+    alone would drop one of them. Such claim numbers are flagged so the split can be confirmed.
+    Separate features share a report: a row on a line that the claim's latest report no longer lists
+    is an older coding of the same claim (GL in 2025, AL in 2026) and is dropped as superseded."""
     df = df.sort_values("valuation_date", kind="stable")  # stable: ties keep file order, first row wins
     no_id = df["claim_number"].str.strip().eq("") | df["carrier"].str.strip().eq("")
     keep = list(df.index[no_id])  # rows without a full key are kept as-is and flagged later
     keyed = df[~no_id]
+    claim_latest = keyed.groupby(["carrier", "claim_number"])["valuation_date"].transform("max")
+    at_latest = keyed[keyed["valuation_date"].notna() & (keyed["valuation_date"] == claim_latest)]
+    current_lines = at_latest.groupby(["carrier", "claim_number"])["line"].agg(lambda x: sorted(set(x)))
+    current = set(zip(at_latest["carrier"], at_latest["claim_number"], at_latest["line"]))
+    stale = claim_latest.notna() & ~pd.Series(
+        [k in current for k in zip(keyed["carrier"], keyed["claim_number"], keyed["line"])],
+        index=keyed.index, dtype=bool)
+    for i, r in keyed[stale].iterrows():
+        now = current_lines[(r["carrier"], r["claim_number"])]
+        when = "Row has no readable valuation date" if pd.isna(r["valuation_date"]) else \
+            f"Older valuation {r['valuation_date'].date()} on line {r['line'] or '(blank)'}"
+        flag(flags, r, "superseded_valuation" if pd.notna(r["valuation_date"]) else "undated_duplicate",
+             f"{when} dropped. The latest report ({claim_latest[i].date()}) lists this claim on "
+             f"{', '.join(l or '(blank)' for l in now)}. Confirm the line change with the carrier.")
+    keyed = keyed[~stale]
     lines_per_claim = keyed.groupby(["carrier", "claim_number"])["line"].agg(lambda x: sorted(set(x)))
     for (carrier, number), lines in lines_per_claim.items():
         if len(lines) > 1:
@@ -257,7 +275,8 @@ def compute_amounts(df, flags):
         if not has_split[i] and pd.notna(r["carrier_incurred"]) and ded[i] > 0:
             flag(flags, r, "deductible_in_carrier_total",
                  f"Only a carrier incurred total is given and {ded[i]:,.0f} of deductible was reimbursed. If the "
-                 "carrier total is net of it, ground-up incurred is understated by that amount. Confirm with the carrier.")
+                 "carrier total is net of it, ground-up incurred is understated by that amount and the loss ratio, which "
+                 "subtracts it again, is understated too. Confirm with the carrier.")
         if pd.notna(df.at[i, "incurred"]) and df.at[i, "incurred"] < 0:
             flag(flags, r, "net_negative_incurred",
                  f"Recoveries exceed paid + outstanding (net {df.at[i, 'incurred']:,.0f}). Counted as 0 here and in "
@@ -267,6 +286,9 @@ def compute_amounts(df, flags):
             flag(flags, r, "missing_amounts", "No paid/outstanding split and no carrier incurred. Counted as 0.")
             df.at[i, "incurred"] = 0.0
             df.at[i, "incurred_source"] = "missing"
+    # Loss ratios divide by the carrier's premium, which on a deductible program pays only above the
+    # deductible. Their numerator is the carrier's share: incurred less what the insured reimbursed.
+    df["incurred_net_of_deductible"] = (df["incurred"] - ded).clip(lower=0)
     return df
 
 
@@ -357,6 +379,7 @@ def summarize(df, group_cols, premium, large, ypremium=None):
         "paid": g["paid"].agg(lambda s: s.sum() if s.notna().all() else float("nan")),
         "outstanding": g["outstanding"].agg(lambda s: s.sum() if s.notna().all() else float("nan")),
         "incurred": g["incurred"].sum(),
+        "incurred_net_of_deductible": g["incurred_net_of_deductible"].sum(),
         "avg_incurred_per_claim": g["incurred"].mean(),
         "largest_claim": g["incurred"].max(),
         "claims_over_large_loss": g["incurred"].apply(lambda s: int((s >= large).sum())),
@@ -430,14 +453,14 @@ def attach_premium(out, group_cols, premium, ypremium=None):
     else:
         return out
     out = out.merge(p, on=group_cols, how="outer")
-    for c in ["claims", "open_claims", "incurred", "claims_over_large_loss"]:
+    for c in ["claims", "open_claims", "incurred", "incurred_net_of_deductible", "claims_over_large_loss"]:
         out[c] = out[c].fillna(0)
     for c in ["claims", "open_claims", "claims_over_large_loss"]:
         out[c] = out[c].astype(int)
     zero = out["claims"] == 0
     out.loc[zero, ["paid", "outstanding"]] = 0.0
     out = out.sort_values(group_cols).reset_index(drop=True)
-    out["loss_ratio"] = out["incurred"] / out["earned_premium"]
+    out["loss_ratio"] = out["incurred_net_of_deductible"] / out["earned_premium"]  # carrier's share
     no_ratio = out["earned_premium"].isna() | (out["earned_premium"] <= 0)  # zero or negative: no ratio
     if "premium_complete" in out:
         no_ratio |= ~out["premium_complete"].fillna(False).astype(bool)
@@ -457,16 +480,17 @@ def line_ratios(by_line, by_year_line):
     shown = known.groupby("line")["earned_premium"].sum().rename("earned_premium")
     g = rated.groupby("line").agg(premium_in_rated_years=("earned_premium", "sum"),
                                   incurred_in_rated_years=("incurred", "sum"),
+                                  incurred_net_in_rated_years=("incurred_net_of_deductible", "sum"),
                                   rated_years=("policy_year", lambda s: ", ".join(str(int(y)) for y in sorted(s))))
     g = lines.merge(shown.reset_index(), on="line", how="left").merge(g.reset_index(), on="line", how="left")
     out = by_line.merge(g, on="line", how="outer")  # premium-only lines stay, at zero losses
-    for c in ["claims", "open_claims", "incurred", "claims_over_large_loss"]:
+    for c in ["claims", "open_claims", "incurred", "incurred_net_of_deductible", "claims_over_large_loss"]:
         out[c] = out[c].fillna(0)
     for c in ["claims", "open_claims", "claims_over_large_loss"]:
         out[c] = out[c].astype(int)
     out.loc[out["claims"] == 0, ["paid", "outstanding"]] = 0.0
     out = out.sort_values("line").reset_index(drop=True)
-    out["loss_ratio"] = out["incurred_in_rated_years"] / out["premium_in_rated_years"].where(out["premium_in_rated_years"] > 0)
+    out["loss_ratio"] = out["incurred_net_in_rated_years"] / out["premium_in_rated_years"].where(out["premium_in_rated_years"] > 0)
     return out
 
 
@@ -554,7 +578,8 @@ def write_xlsx(path, sheets):
                 if header in {"paid", "outstanding", "incurred", "avg_incurred_per_claim", "largest_claim",
                               "earned_premium", "paid_loss", "paid_expense", "outstanding_loss",
                               "outstanding_expense", "recoveries", "carrier_incurred",
-                              "written_premium", "mixed_premium", "incurred_in_rated_years", "premium_in_rated_years"}:
+                              "written_premium", "mixed_premium", "incurred_in_rated_years", "premium_in_rated_years",
+                              "incurred_net_of_deductible", "incurred_net_in_rated_years", "deductible_recoveries"}:
                     for c in col[1:]:
                         c.number_format = '$#,##0;($#,##0)'
                 elif header.startswith("loss_ratio") or header == "share_of_total_incurred":
@@ -661,6 +686,7 @@ def main():
         "outstanding": float(df["outstanding"].sum()) if df["outstanding"].notna().all() else None,
         "paid_outstanding_note": incurred_note(df),
         "incurred": float(total_inc),
+        "incurred_net_of_deductible": float(df["incurred_net_of_deductible"].sum()),
         "large_loss_threshold": a.large_loss,
         "claims_over_threshold": int(len(large)),
         "large_loss_share_of_incurred": float(large["incurred"].sum() / total_inc) if total_inc else None,
@@ -674,12 +700,14 @@ def main():
     if premium is not None:
         # All-years ratio uses only the years whose premium covers every line with claims.
         rated = by_year[by_year["loss_ratio"].notna()]
-        ep, inc = float(rated["earned_premium"].sum()), float(rated["incurred"].sum())
+        ep, inc = float(rated["earned_premium"].sum()), float(rated["incurred_net_of_deductible"].sum())
         totals["premium_basis"] = basis
         totals["earned_premium"] = (float(premium["earned_premium"].sum())
                                     if len(premium) and premium["earned_premium"].notna().all() else None)
         totals["loss_ratio"] = inc / ep if ep else None
         totals["loss_ratio_years"] = [int(y) for y in rated["policy_year"]]
+        totals["loss_ratio_basis"] = ("Incurred net of deductible reimbursements (the carrier's share) over premium. "
+                                      "Incurred totals, frequency and the retention replay are ground-up.")
         if basis != "earned":
             note = f"{basis} premium"
             totals["premium_note"] = (f"Premium basis is {note}. Loss ratios use {note}, not earned premium. "

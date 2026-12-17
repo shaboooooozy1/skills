@@ -55,7 +55,7 @@ python scripts/summarize_loss_runs.py claims.csv \
 
 ### 3. Read the flags
 
-The script flags: duplicate claim numbers, claim numbers that appear on more than one line, blank claim numbers, incomplete paid/outstanding splits, incurred that does not equal paid plus outstanding less recoveries, negative amounts, open claims with zero reserve, closed claims with reserves, loss dates outside the policy year, carrier totals that may be net of a deductible reimbursement, and valuations more than 90 days old. Fix anything caused by your own extraction and rerun. Report the rest to the user as questions for the carrier.
+The script flags: duplicate claim numbers, claim numbers that appear on more than one line, older rows that list a claim on a line its latest report no longer uses, blank claim numbers, incomplete paid/outstanding splits, incurred that does not equal paid plus outstanding less recoveries, negative amounts, open claims with zero reserve, closed claims with reserves, loss dates outside the policy year, carrier totals that may be net of a deductible reimbursement, and valuations more than 90 days old. Fix anything caused by your own extraction and rerun. Report the rest to the user as questions for the carrier.
 
 ### 4. Narrative
 

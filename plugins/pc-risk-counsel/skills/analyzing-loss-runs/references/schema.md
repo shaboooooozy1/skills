@@ -11,7 +11,7 @@ One row per claim. Header row required. Column order does not matter. Unknown co
 | policy_year | yes | YYYY | Year the policy term **starts**. A 7/1/2024–7/1/2025 term is 2024. |
 | policy_effective | no | YYYY-MM-DD | Enables the loss-date-in-term check |
 | line | yes | code | See line codes below |
-| claim_number | yes | text | Exactly as printed, including leading zeros. One row per claim per line: when one accident has features on two lines (AL and APD), write one row for each line with the same claim number. |
+| claim_number | yes | text | Exactly as printed, including leading zeros. One row per claim per line: when one accident has features on two lines (AL and APD), write one row for each line with the same claim number. Features share a report: a row on a line that the claim's latest report no longer lists is treated as an older coding and dropped. |
 | loss_date | yes | YYYY-MM-DD | Date of loss, not report date |
 | status | yes | open / closed / reopened | |
 | paid_loss | * | number | Indemnity or medical paid to date |
@@ -19,7 +19,7 @@ One row per claim. Header row required. Column order does not matter. Unknown co
 | outstanding_loss | * | number | Case reserve, loss |
 | outstanding_expense | * | number | Case reserve, expense |
 | recoveries | no | number | Subrogation and salvage received. Never deductible reimbursements: those go in `deductible_recoveries`. Positive number. A blank cell means none reported and counts as 0, because carrier loss runs list recoveries only where they exist. If the report has no recoveries column at all, the summary says incurred is gross of recoveries. |
-| deductible_recoveries | no | number | Deductible the insured reimbursed to the carrier. Positive number. Recorded but never subtracted, so incurred and the retention replay stay ground-up. A carrier incurred total that is net of it is not treated as a mismatch. A claim with only such a total is flagged, since it may be understated. |
+| deductible_recoveries | no | number | Deductible the insured reimbursed to the carrier. Positive number. Incurred, frequency and the retention replay stay ground-up. Loss ratios subtract it, because the carrier's premium pays only above the deductible. A carrier incurred total that is net of it is not treated as a mismatch. A claim with only such a total is flagged, since it may be understated. |
 | carrier_incurred | * | number | Total incurred as printed by the carrier |
 | valuation_date | yes | YYYY-MM-DD | "Valued as of" date on that report |
 | cause | no | text | Short cause or claim type ("rear-end," "slip and fall," "strain - lifting") |

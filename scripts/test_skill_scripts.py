@@ -922,6 +922,31 @@ with tempfile.TemporaryDirectory() as tmp:
           "loss summary mishandled deductible reimbursements")
     check(round(json.loads(dl)["totals"]["incurred"]) == 120000, "loss summary netted the deductible")
 
+    # Claude Code Review on 9813344.
+    # A claim recoded between reports (GL in 2025, AL in 2026) is one claim: the older row is superseded.
+    (tp / "rc.csv").write_text(
+        "carrier,policy_year,line,claim_number,loss_date,status,paid_loss,outstanding_loss,valuation_date\n"
+        "T,2024,GL,R1,2024-06-01,open,10000,30000,2025-06-30\n"
+        "T,2024,AL,R1,2024-06-01,open,25000,15000,2026-09-30\n")
+    run([LR, "rc.csv", "--as-of", "2026-10-24", "--out", "rc_lr"], tmp)
+    rc = json.loads((tp / "rc_lr.json").read_text())
+    check(rc["totals"]["claims"] == 1 and round(rc["totals"]["incurred"]) == 40000,
+          f"recoded claim counted twice in the loss summary: {rc['totals']}")
+    check("superseded_valuation" in (tp / "rc_lr.json").read_text(), "recoded claim's older row not flagged")
+    run([RET, "rc.csv", "--retentions", "100000", "--years", "2024-2024", "--immature-years", "none",
+         "--out", "rc_ret"], tmp)
+    rcr = json.loads((tp / "rc_ret.json").read_text())
+    check(round(rcr["summary"][0]["total_retained"]) == 40000,
+          f"recoded claim counted twice in the replay: {rcr['summary'][0]['total_retained']}")
+    check("different line in an older report" in " ".join(rcr["notes"]), f"line change not noted: {rcr['notes']}")
+    # Loss ratios use the carrier's share (net of deductible reimbursements); totals stay ground-up.
+    (tp / "ded_prem.csv").write_text("policy_year,line,earned_premium\n2024,AL,100000\n")
+    run([LR, "ded.csv", "--premium", "ded_prem.csv", "--as-of", "2026-10-24", "--out", "ded_lr2"], tmp)
+    d2 = json.loads((tp / "ded_lr2.json").read_text())["totals"]
+    check(round(d2["incurred"]) == 120000 and round(d2["loss_ratio"], 4) == round(85000 / 100000, 4)
+          and "net of deductible" in d2["loss_ratio_basis"],
+          f"loss ratio not on the carrier's net-of-deductible share: {d2.get('loss_ratio')}")
+
     (tp / "neg.csv").write_text("Item,Change\nA,500\nB,-300\nC,200\n")
     run([CHART, "neg.csv", "--title", "Credits shown", "--out", "neg"], tmp)
     check((tp / "neg.png").exists(), "negative-value chart failed")
