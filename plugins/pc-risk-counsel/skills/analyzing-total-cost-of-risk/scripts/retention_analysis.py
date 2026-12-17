@@ -121,8 +121,9 @@ def money_list(s, name):
     else:
         raw = s.split(",")
         # 1-3 digits followed by exactly 3 digits reads as a thousands group: 25,500 or 25,000.50, and
-        # also inside a longer list (25000,50,000 would otherwise become 25000, 50 and 0).
-        if any(re.fullmatch(r"\d{1,3}", x) and re.fullmatch(r"\d{3}(\.\d+)?", y) for x, y in zip(raw, raw[1:])):
+        # also inside a longer list (25000,50,000 would otherwise become 25000, 50 and 0). Spaces after
+        # a list comma do not hide it: '25000, 50,000' is rejected too.
+        if any(re.fullmatch(r"\s*\d{1,3}", x) and re.fullmatch(r"\d{3}(\.\d+)?\s*", y) for x, y in zip(raw, raw[1:])):
             sys.exit(f"--{name} '{s}' could hold a number with thousands separators or several options. "
                      "Write plain numbers (25500 or 25,500 as 25500) and separate options with commas, "
                      "or use semicolons: 25,500;50,000")
