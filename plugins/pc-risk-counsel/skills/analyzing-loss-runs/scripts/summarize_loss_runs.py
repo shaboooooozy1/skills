@@ -175,15 +175,15 @@ def dedupe(df, flags):
     at_latest = keyed[keyed["valuation_date"].notna() & (keyed["valuation_date"] == claim_latest)]
     current_lines = at_latest.groupby(["carrier", "claim_number"])["line"].agg(lambda x: sorted(set(x)))
     current = set(zip(at_latest["carrier"], at_latest["claim_number"], at_latest["line"]))
-    stale = claim_latest.notna() & ~pd.Series(
+    # Only a dated row older than the claim's latest report can be an old coding. An undated row on
+    # another line may be a separate feature, so it stays as its own claim (and is flagged below).
+    stale = keyed["valuation_date"].notna() & (keyed["valuation_date"] < claim_latest) & ~pd.Series(
         [k in current for k in zip(keyed["carrier"], keyed["claim_number"], keyed["line"])],
         index=keyed.index, dtype=bool)
     for i, r in keyed[stale].iterrows():
         now = current_lines[(r["carrier"], r["claim_number"])]
-        when = "Row has no readable valuation date" if pd.isna(r["valuation_date"]) else \
-            f"Older valuation {r['valuation_date'].date()} on line {r['line'] or '(blank)'}"
-        flag(flags, r, "superseded_valuation" if pd.notna(r["valuation_date"]) else "undated_duplicate",
-             f"{when} dropped. The latest report ({claim_latest[i].date()}) lists this claim on "
+        flag(flags, r, "superseded_valuation",
+             f"Older valuation {r['valuation_date'].date()} on line {r['line'] or '(blank)'} dropped. The latest report ({claim_latest[i].date()}) lists this claim on "
              f"{', '.join(l or '(blank)' for l in now)}. Confirm the line change with the carrier.")
     keyed = keyed[~stale]
     lines_per_claim = keyed.groupby(["carrier", "claim_number"])["line"].agg(lambda x: sorted(set(x)))

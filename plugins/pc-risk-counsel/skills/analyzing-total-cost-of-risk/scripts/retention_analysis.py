@@ -180,7 +180,9 @@ def load(path):
     claim_latest = keyed.groupby(["carrier", "claim_number"])["valuation_date"].transform("max")
     at_latest = keyed[keyed["valuation_date"].notna() & (keyed["valuation_date"] == claim_latest)]
     current = set(zip(*[at_latest[c] for c in K]))
-    stale = claim_latest.notna() & ~pd.Series([k in current for k in zip(*[keyed[c] for c in K])],
+    # Only a dated row older than the claim's latest report can be an old coding; an undated row on
+    # another line may be a separate feature, so it stays as its own claim.
+    stale = keyed["valuation_date"].notna() & (keyed["valuation_date"] < claim_latest) & ~pd.Series([k in current for k in zip(*[keyed[c] for c in K])],
                                               index=keyed.index, dtype=bool)
     line_changed = set(zip(keyed.loc[stale, "carrier"], keyed.loc[stale, "claim_number"]))
     keyed = keyed[~stale]

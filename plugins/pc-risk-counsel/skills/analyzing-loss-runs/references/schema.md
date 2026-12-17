@@ -11,7 +11,7 @@ One row per claim. Header row required. Column order does not matter. Unknown co
 | policy_year | yes | YYYY | Year the policy term **starts**. A 7/1/2024–7/1/2025 term is 2024. |
 | policy_effective | no | YYYY-MM-DD | Enables the loss-date-in-term check |
 | line | yes | code | See line codes below |
-| claim_number | yes | text | Exactly as printed, including leading zeros. One row per claim per line: when one accident has features on two lines (AL and APD), write one row for each line with the same claim number. Features share a report: a row on a line that the claim's latest report no longer lists is treated as an older coding and dropped. |
+| claim_number | yes | text | Exactly as printed, including leading zeros. One row per claim per line: when one accident has features on two lines (AL and APD), write one row for each line with the same claim number. Features share a report: a dated row older than the claim's latest report, on a line that report no longer lists, is treated as an older coding and dropped. An undated row on another line stays as its own feature. |
 | loss_date | yes | YYYY-MM-DD | Date of loss, not report date |
 | status | yes | open / closed / reopened | |
 | paid_loss | * | number | Indemnity or medical paid to date |

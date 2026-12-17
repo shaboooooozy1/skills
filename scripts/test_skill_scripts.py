@@ -947,6 +947,22 @@ with tempfile.TemporaryDirectory() as tmp:
           and "net of deductible" in d2["loss_ratio_basis"],
           f"loss ratio not on the carrier's net-of-deductible share: {d2.get('loss_ratio')}")
 
+    # Claude Code Review on db73bcd: an undated row on another line is a separate feature, not an old coding.
+    (tp / "ud.csv").write_text(
+        "carrier,policy_year,line,claim_number,loss_date,status,paid_loss,outstanding_loss,valuation_date\n"
+        "T,2024,AL,U1,2024-06-01,open,25000,15000,2026-09-30\n"
+        "T,2024,APD,U1,2024-06-01,closed,8000,0,\n")
+    run([LR, "ud.csv", "--as-of", "2026-10-24", "--out", "ud_lr"], tmp)
+    ud = json.loads((tp / "ud_lr.json").read_text())
+    check(ud["totals"]["claims"] == 2 and round(ud["totals"]["incurred"]) == 48000,
+          f"undated feature on another line dropped from the loss summary: {ud['totals']}")
+    run([RET, "ud.csv", "--retentions", "100000", "--years", "2024-2024", "--immature-years", "none",
+         "--out", "ud_ret"], tmp)
+    udr = json.loads((tp / "ud_ret.json").read_text())
+    check(round(udr["summary"][0]["total_retained"]) == 48000
+          and "different line in an older report" not in " ".join(udr["notes"]),
+          f"undated feature on another line dropped from the replay: {udr['summary'][0]['total_retained']}")
+
     (tp / "neg.csv").write_text("Item,Change\nA,500\nB,-300\nC,200\n")
     run([CHART, "neg.csv", "--title", "Credits shown", "--out", "neg"], tmp)
     check((tp / "neg.png").exists(), "negative-value chart failed")
