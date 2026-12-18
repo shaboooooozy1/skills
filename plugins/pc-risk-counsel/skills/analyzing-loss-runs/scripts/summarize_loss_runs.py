@@ -297,7 +297,11 @@ def incurred_note(df):
     use known parts only, so either one makes the incurred total a floor, not a full figure."""
     parts = []
     if not df[["paid", "outstanding"]].notna().all().all():
-        parts.append("Some claims show only a carrier incurred total, so paid and outstanding totals are unknown.")
+        # Name the carrier total only when a claim really has one; a claim with no amount or a partial
+        # split has none.
+        parts.append("Some claims show only a carrier incurred total, so paid and outstanding totals are unknown."
+                     if (df["incurred_source"] == "carrier").any() else
+                     "Some claims have a blank paid or outstanding amount, so paid and outstanding totals are unknown.")
     n_missing = int((df["incurred_source"] == "missing").sum())
     n_partial = int((df["incurred_source"] == "computed_partial").sum())
     if n_missing or n_partial:

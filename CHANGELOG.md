@@ -48,6 +48,7 @@
 - Claim keys and deductibles: a claim number on two lines (an auto crash with AL and APD features) is kept as one claim per line in both scripts and flagged, instead of losing one row; deductible reimbursements go in a new `deductible_recoveries` column and are never netted, so the retention replay stays ground-up; a carrier total net of the deductible is not a mismatch, and claims relying on one are flagged.
 - Recoded claims and loss ratios: a row on a line that the claim's latest report no longer lists (GL in 2025, AL in 2026) is dropped as superseded in both scripts, so recoded claims are not counted twice; loss ratios divide incurred net of deductible reimbursements (the carrier's share) by premium, while incurred, frequency and the replay stay ground-up, and the JSON states the basis.
 - Recoded claims: only a dated row older than the claim's latest report counts as an old coding; an undated row on another line stays as its own feature.
+- Loss runs: the totals note names carrier-total-only claims only when there are some; claims with no amount or a partial split are described as having a blank paid or outstanding amount.
 
 ### Added
 - `pc-risk-counsel` plugin 1.0.0

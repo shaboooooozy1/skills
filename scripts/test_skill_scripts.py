@@ -525,6 +525,13 @@ with tempfile.TemporaryDirectory() as tmp:
     note = json.loads((tp / "nomt.json").read_text())["totals"]["paid_outstanding_note"] or ""
     check("understated" in note and "complete" not in note.replace("incomplete", ""),
           f"missing amounts described as complete incurred: {note}")
+    (tp / "nomt2.csv").write_text("carrier,policy_year,line,claim_number,loss_date,status,paid_loss,outstanding_loss,"
+        "carrier_incurred,valuation_date\nT,2024,GL,N1,2024-03-01,open,,,,2026-09-30\n"
+        "T,2024,GL,N3,2024-03-01,closed,700,0,,2026-09-30\n")
+    run([LR, "nomt2.csv", "--as-of", "2026-10-24", "--out", "nomt2"], tmp)
+    note = json.loads((tp / "nomt2.json").read_text())["totals"]["paid_outstanding_note"] or ""
+    check("understated" in note and "carrier incurred total" not in note,
+          f"claim with no amount described as a carrier-total claim: {note}")
     (tp / "noyr.csv").write_text("carrier,policy_year,line,claim_number,loss_date,status,paid_loss,outstanding_loss,valuation_date\nT,,GL,Y1,2024-03-01,closed,100,0,2026-09-30\n")
     (tp / "noyr_p.csv").write_text("policy_year,line,earned_premium\nabc,GL,1000\n")
     run([LR, "noyr.csv", "--premium", "noyr_p.csv", "--as-of", "2026-10-24", "--out", "noyr"], tmp)
