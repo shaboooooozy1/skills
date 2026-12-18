@@ -477,9 +477,10 @@ def main():
     print(f"Basis: {a.basis} | Years: {years[0]}-{years[-1]} | Claims: {len(df)}")
     print(f"{'Retention':>11} {'Agg':>11} {'Avg/yr (all)':>14} {'Avg/yr (mature)':>16} {'Worst yr':>12}")
     for _, s in summary.iterrows():
-        agg = f"${s['aggregate']:,.0f}" if pd.notna(s["aggregate"]) else "none"
+        # same .10g as the option labels, so 5,000.1 and 5,000.2 do not both print as $5,000
+        agg = f"${s['aggregate']:,.10g}" if pd.notna(s["aggregate"]) else "none"
         mat = f"${s['avg_annual_retained_mature_years']:,.0f}" if pd.notna(s["avg_annual_retained_mature_years"]) else "n/a"
-        print(f"${s['retention']:>10,.0f} {agg:>11} ${s['avg_annual_retained_all_years']:>13,.0f} {mat:>16} "
+        print(f"${s['retention']:>10,.10g} {agg:>11} ${s['avg_annual_retained_all_years']:>13,.0f} {mat:>16} "
               f"${s['worst_year_retained']:>11,.0f}")
     for n in notes:
         print("Note:", n)

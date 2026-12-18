@@ -786,9 +786,11 @@ with tempfile.TemporaryDirectory() as tmp:
     run([RET, "udd.csv", "--retentions", "1000", "--immature-years", "none", "--out", "udd"], tmp)
     ud = " ".join(json.loads((tp / "udd.json").read_text())["notes"])
     check("U1" in ud and "no readable valuation date" in ud, f"discarded undated duplicate not noted: {ud}")
-    run([RET, "f8r.csv", "--retentions", "5000.1,5000.2", "--immature-years", "none", "--out", "fr"], tmp)
+    fr = run([RET, "f8r.csv", "--retentions", "5000.1,5000.2", "--immature-years", "none", "--out", "fr"], tmp)
     labels = [s["option"] for s in json.loads((tp / "fr.json").read_text())["summary"]]
     check(len(set(labels)) == 2, f"fractional retention options share a label: {labels}")
+    check("5,000.1" in fr.stdout and "5,000.2" in fr.stdout,
+          f"console summary rounds fractional retentions together: {fr.stdout[:400]}")
     pv = tp / "pv"
     (pv / "scripts").mkdir(parents=True)
     (pv / "skills/skill-creator/scripts").mkdir(parents=True)
